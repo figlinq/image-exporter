@@ -26,7 +26,7 @@ tap.test('coerceOpts:', t => {
           name: 'plotly-graph',
           route: '/'
         }, {
-          name: 'plotly-dashboard',
+          name: 'plotly-thumbnail',
           route: '/'
         }]
       }), /trying to register multiple components on same route/)
@@ -77,8 +77,9 @@ tap.test('createServer:', t => {
     opts.component.forEach((comp) => {
       comp._win = {
         webContents: {
+          id: 1,
           send: (compName, id, fullInfo, compOpts) => {
-            ipc0.emit(id, {}, errorCode, result)
+            ipc0.emit(id, { sender: { id: 1 } }, errorCode, result)
           }
         },
         close: () => {}
@@ -366,7 +367,7 @@ tap.test('createServer:', t => {
       sinon.stub(_module, 'parse').yields(432)
 
       _boot([false, false, false, opts], (args) => {
-        wrapApp(t, args, [5, 432, ''])
+        wrapApp(t, args, [6, 432, ''])
 
         _post('', body0(), (err, res, body) => {
           if (err) t.fail()
@@ -381,7 +382,7 @@ tap.test('createServer:', t => {
       const opts = mockWebContents(opts0(), 467, { msg: 'error msg' })
 
       _boot([false, false, false, opts], (args) => {
-        wrapApp(t, args, [12, 467, 'error msg'])
+        wrapApp(t, args, [13, 467, 'error msg'])
 
         _post('', body0(), (err, res, body) => {
           if (err) t.fail()
@@ -409,6 +410,74 @@ tap.test('createServer:', t => {
     })
 
     t.end()
+  })
+
+  t.test('should answer 524 when the renderer does not answer in time', t => {
+    const opts = coerceOpts({ port: 8001, component: { name: 'plotly-graph', route: '/' }, renderTimeout: '0.2' })
+    opts.component[0]._win = { webContents: { id: 1, send: () => {} } }
+
+    _boot([false, false, false, opts], () => {
+      _post('', body0(), (err, res, body) => {
+        if (err) t.fail(err)
+        t.equal(res.statusCode, 524)
+        t.equal(body, 'render timeout')
+        t.end()
+      })
+    })
+  })
+
+  t.test('should ignore an answer from another page', t => {
+    const opts = coerceOpts({ port: 8001, component: { name: 'plotly-graph', route: '/' }, renderTimeout: '0.3' })
+    opts.component[0]._win = {
+      webContents: {
+        id: 1,
+        send: (compName, id) => ipc0.emit(id, { sender: { id: 2 } }, null, { imgData: 'x' })
+      }
+    }
+
+    _boot([false, false, false, opts], () => {
+      _post('', body0(), (err, res) => {
+        if (err) t.fail(err)
+        t.equal(res.statusCode, 524)
+        t.end()
+      })
+    })
+  })
+
+  t.test('should answer 413 to a body above the limit', t => {
+    const opts = mockWebContents(coerceOpts({ port: 8001, component: { name: 'plotly-graph', route: '/' }, maxBodySize: 1000 }))
+
+    _boot([false, false, false, opts], () => {
+      _post('', JSON.stringify({ figure: { data: [{ y: new Array(1000).fill(1) }] } }), (err, res) => {
+        if (err) t.fail(err)
+        t.equal(res.statusCode, 413)
+        t.end()
+      })
+    })
+  })
+
+  t.test('should answer 404 to the removed routes', t => {
+    const routes = ['dashboard', 'dash-preview', 'dashboard-preview', 'dashboard-thumbnail', 'constructor', '__proto__']
+    _boot([], () => {
+      let pending = routes.length
+      routes.forEach((r) => {
+        _post(r, body0(), (err, res) => {
+          if (err) t.fail(err)
+          t.equal(res.statusCode, 404, r)
+          if (--pending === 0) t.end()
+        })
+      })
+    })
+  })
+
+  t.test('should answer 422 to a body that is not a JSON object', t => {
+    _boot([], () => {
+      _post('', '[1, 2]', (err, res) => {
+        if (err) t.fail(err)
+        t.equal(res.statusCode, 422)
+        t.end()
+      })
+    })
   })
 
   t.end()

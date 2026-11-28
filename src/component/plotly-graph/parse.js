@@ -107,6 +107,19 @@ function parse (body, req, _opts, sendToRenderer) {
   result.width = parseDim(result, opts, 'width')
   result.height = parseDim(result, opts, 'height')
 
+  const limits = cst.limits
+  if (result.width > limits.width || result.height > limits.height) {
+    return errorOut(400, `width and height must be at most ${limits.width}`)
+  }
+  if (result.scale > limits.scale) {
+    return errorOut(400, `scale must be at most ${limits.scale}`)
+  }
+  const wPx = result.width * result.scale
+  const hPx = result.height * result.scale
+  if (wPx > limits.side || hPx > limits.side || wPx * hPx > limits.area) {
+    return errorOut(400, 'image too large')
+  }
+
   if (_opts.safeMode && willFigureHang(result)) {
     return errorOut(400, 'figure data is likely to make exporter hang, rejecting request')
   }

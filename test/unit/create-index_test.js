@@ -100,3 +100,23 @@ tap.test('should throw if writeFile fails', t => {
 
   t.end()
 })
+
+tap.test('should build a page without Node that registers with the preload bridge', t => {
+  const lockdown = require('../../src/util/lockdown')
+  const fileUrl = (p) => 'file://' + p.split('/').map(encodeURIComponent).join('/')
+  const comp = coerceComponent('plotly-graph')
+  comp._module.inject = () => {}
+
+  createIndex(comp, {}, (index) => {
+    const html = fs.readFileSync(index.path).toString()
+    t.notMatch(html, /require\(/, 'no require in the page')
+    t.match(html, fileUrl(comp._module.page.path), 'loads the page script')
+    t.match(html, 'bridge.register("plotly-graph"', 'registers the component')
+    t.match(html, 'window["PlotlyGraphRender"]', 'uses the page render global')
+    t.ok(lockdown.isRequestAllowed(fileUrl(index.path)), 'index page allowed')
+    t.ok(lockdown.isRequestAllowed(fileUrl(comp._module.page.path)), 'page script allowed')
+    t.notOk(lockdown.isRequestAllowed(fileUrl(index.path + '.other')), 'other build files refused')
+    index.destroy()
+    t.end()
+  })
+})

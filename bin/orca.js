@@ -8,8 +8,12 @@ const args = process.argv.slice(2)
 const pathToMain = path.join(__dirname, 'orca_electron.js')
 args.unshift(path.resolve(pathToMain))
 
-// Sandbox is enabled by default since electron v5
-// Fix sandbox issue (https://github.com/electron/electron/issues/17972)
+// Chromium's OS sandbox needs user namespaces (refused by Docker's default
+// seccomp profile) or a setuid-root chrome-sandbox helper (refused under
+// no-new-privileges and cap_drop: ALL). It stays off; the pages run without
+// Node instead (src/util/secure-web-preferences.js) and the container runs as
+// an unprivileged user (deployment/Dockerfile).
+// See https://github.com/electron/electron/issues/17972
 args.push('--no-sandbox')
 
 spawn(electronPath, args, { stdio: 'inherit' })

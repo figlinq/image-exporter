@@ -16,6 +16,7 @@ const sceneRegex = new RegExp('^scene' + counter)
  */
 function parse (body, req, opts, sendToRenderer) {
   plotlyGraphParse(body, req, opts, (errorCode, result) => {
+    if (errorCode) return sendToRenderer(errorCode, result)
     result.format = 'png'
     overrideFigure(result.figure)
     sendToRenderer(errorCode, result)

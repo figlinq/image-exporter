@@ -6,7 +6,6 @@ const createTimer = require('../../util/create-timer')
 const cst = require('./constants')
 const Ping = require('./ping')
 
-const BUFFER_OVERFLOW_LIMIT = cst.bufferOverflowLimit
 const STATUS_MSG = cst.statusMsg
 
 /** Create server!
@@ -18,6 +17,8 @@ const STATUS_MSG = cst.statusMsg
  *  - _componentLookup
  *    - _win
  *  - requestTimeout
+ *  - renderTimeout
+ *  - maxBodySize
  */
 function createServer (app, BrowserWindow, ipcMain, opts) {
   let pending = 0
@@ -37,11 +38,26 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
     }
 
     const simpleReply = (code, msg) => {
+      if (res.headersSent || res.finished) return
       res.writeHead(code, { 'Content-Type': 'text/plain' })
       return res.end(msg || STATUS_MSG[code])
     }
 
+    // every exit of a request: stop waiting for the renderer
+    let renderTimer = null
+    let counted = false
+    let onRender = null
+    const release = () => {
+      clearTimeout(renderTimer)
+      if (onRender) ipcMain.removeListener(id, onRender)
+      if (counted) {
+        counted = false
+        fullInfo.pending = --pending
+      }
+    }
+
     const errorReply = (code) => {
+      release()
       fullInfo.msg = fullInfo.msg || STATUS_MSG[code] || ''
 
       app.emit('export-error', Object.assign(
@@ -62,11 +78,11 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
       }
     }
 
-    req.once('error', () => simpleReply(401))
-    req.once('close', () => simpleReply(499))
+    req.once('error', () => { release(); simpleReply(401) })
+    req.once('close', () => { release(); simpleReply(499) })
 
     req.socket.removeAllListeners('timeout')
-    req.socket.on('timeout', () => simpleReply(522))
+    req.socket.on('timeout', () => { release(); simpleReply(522) })
     req.socket.setTimeout(opts.requestTimeout)
 
     if (route === '/ping') {
@@ -80,7 +96,9 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
       return
     }
 
-    const comp = opts._componentLookup[route]
+    const comp = Object.prototype.hasOwnProperty.call(opts._componentLookup, route)
+      ? opts._componentLookup[route]
+      : null
 
     if (!comp) {
       return errorReply(404)
@@ -104,6 +122,12 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
         return errorReply(errorCode)
       }
 
+      // the renderer must answer in time; a late answer is dropped
+      renderTimer = setTimeout(() => {
+        fullInfo.msg = STATUS_MSG[524]
+        errorReply(524)
+      }, opts.renderTimeout)
+
       comp._win.webContents.send(comp.name, id, fullInfo, compOpts)
     }
 
@@ -111,7 +135,7 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
     const reply = (errorCode, convertInfo) => {
       Object.assign(fullInfo, convertInfo)
 
-      fullInfo.pending = --pending
+      release()
       fullInfo.processingTime = timer.end()
 
       if (errorCode) {
@@ -132,7 +156,12 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
     }
 
     // setup convert on render message -> end response
-    ipcMain.once(id, (event, errorCode, renderInfo) => {
+    onRender = (event, errorCode, renderInfo) => {
+      // only the page of this route answers this request
+      if (!event.sender || event.sender.id !== comp._win.webContents.id) return
+      ipcMain.removeListener(id, onRender)
+      clearTimeout(renderTimer)
+
       Object.assign(fullInfo, renderInfo)
 
       if (errorCode) {
@@ -140,14 +169,15 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
       }
 
       comp._module.convert(fullInfo, compOpts, reply)
-    })
+    }
+    ipcMain.on(id, onRender)
 
     // parse -> send to renderer GO!
-    textBody(req, { limit: BUFFER_OVERFLOW_LIMIT }, (err, _body) => {
+    textBody(req, { limit: opts.maxBodySize }, (err, _body) => {
       let body
 
       if (err) {
-        return errorReply(422)
+        return errorReply(err.type === 'entity.too.large' || err.statusCode === 413 ? 413 : 422)
       }
 
       try {
@@ -156,8 +186,18 @@ function createServer (app, BrowserWindow, ipcMain, opts) {
         return errorReply(422)
       }
 
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        return errorReply(422)
+      }
+
       pending++
-      comp._module.parse(body, req, compOpts, sendToRenderer)
+      counted = true
+      try {
+        comp._module.parse(body, req, compOpts, sendToRenderer)
+      } catch (e) {
+        fullInfo.msg = 'invalid or malformed request syntax'
+        errorReply(400)
+      }
     })
   })
 

@@ -32,7 +32,7 @@ const OPTS_META = [].concat([{
   name: 'graph-only',
   type: 'boolean',
   alias: ['graphOnly'],
-  description: 'Launches only the graph component (not thumbnails, dash, etc.) to save memory and reduce the number of processes.'
+  description: 'Launches only the graph component (not thumbnails) to save memory and reduce the number of processes.'
 }, {
   name: 'quiet',
   type: 'boolean',
@@ -51,6 +51,18 @@ const OPTS_META = [].concat([{
   alias: ['requestTimeout'],
   dflt: process.env.ORCA_TIMEOUT || cst.dflt.requestTimeout,
   description: 'Sets the server\'s request timeout (in seconds).'
+}, {
+  name: 'render-timeout',
+  type: 'string',
+  alias: ['renderTimeout'],
+  dflt: process.env.ORCA_RENDER_TIMEOUT || cst.dflt.renderTimeout,
+  description: 'Fails a request (524) when the renderer has not answered after this many seconds.'
+}, {
+  name: 'max-body-size',
+  type: 'string',
+  alias: ['maxBodySize'],
+  dflt: process.env.ORCA_MAX_BODY_SIZE || cst.dflt.maxBodySize,
+  description: 'Largest accepted request body, in bytes (413 above it).'
 }])
 
 const HELP_MSG = `orca serve
@@ -95,25 +107,15 @@ function main (args) {
       options: plotlyJsOpts
     }]
 
+    // Plot routes only. Streambed posts plots to / (PLOTLY_IMAGESERVER_PLOT_ENDPOINT;
+    // images.utils.generate_image); /thumbnail draws the same plots. The former
+    // /dashboard, /dashboard-preview, /dash-preview and /dashboard-thumbnail
+    // routes loaded a caller-given URL or wrote caller-given text into a page
+    // with Node, and are removed.
     if (!opts.graphOnly) {
       component.push({
-        name: 'plotly-dashboard',
-        route: '/dashboard'
-      }, {
         name: 'plotly-thumbnail',
         route: '/thumbnail',
-        options: plotlyJsOpts
-      }, {
-        name: 'plotly-dashboard-thumbnail',
-        route: '/dashboard-thumbnail',
-        options: plotlyJsOpts
-      }, {
-        name: 'plotly-dashboard-preview',
-        route: '/dashboard-preview',
-        options: plotlyJsOpts
-      }, {
-        name: 'plotly-dash-preview',
-        route: '/dash-preview',
         options: plotlyJsOpts
       })
     }
@@ -124,7 +126,9 @@ function main (args) {
       debug: opts.debug,
       component: component,
       cors: opts.cors,
-      requestTimeout: opts.requestTimeout
+      requestTimeout: opts.requestTimeout,
+      renderTimeout: opts.renderTimeout,
+      maxBodySize: opts.maxBodySize
     })
 
     app.on('after-connect', (info) => {
