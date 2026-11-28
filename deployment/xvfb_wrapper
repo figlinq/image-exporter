@@ -1,0 +1,25 @@
+#!/bin/bash -x
+# Starts Xvfb and the image server with the arguments the entrypoint saved.
+# Also monit's start and restart program (deployment/monitrc).
+
+RUNTIME=${ORCA_RUNTIME_DIR:-/tmp/orca}
+export HOME=$RUNTIME/home
+
+exec >/proc/1/fd/1 2>/proc/1/fd/2
+
+PIDFILE=$RUNTIME/xvfb.pid
+
+if [ -e $PIDFILE ] ; then
+  kill `cat $PIDFILE`
+  rm -f $PIDFILE
+  sleep 1
+fi
+
+pkill -9 Xvfb
+pkill -9 node
+pkill -9 electron
+
+eval "set -- $(cat "$RUNTIME/serve-args")"
+
+xvfb-run --auto-servernum --server-args '-screen 0 1024x768x24' /var/www/image-exporter/bin/orca.js serve "$@" &
+echo $! > $PIDFILE

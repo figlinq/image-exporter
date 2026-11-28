@@ -1,4 +1,5 @@
 const Pdftops = require('../../util/pdftops')
+const pdfPrinter = require('../../util/print-to-pdf')
 const Inkscape = require('../../util/inkscape')
 const cst = require('./constants')
 
@@ -7,7 +8,9 @@ const cst = require('./constants')
  * @param {object} info : info object
  *  - format {string} (from parse)
  *  - encoded {string} (from parse)
- *  - imgData {string} (from render)
+ *  - imgData {string} (from render; an SVG data URL for pdf and eps)
+ *  - bgColor {string} (from render, pdf and eps)
+ *  - width, height, scale {number} (from parse)
  * @param {object} opts : component options
  *  - pdftops {string or instance of Pdftops)
  *  - inkscape {string or instance of Inkscape)
@@ -80,6 +83,21 @@ function convert (info, opts, reply) {
     })
   }
 
+  // the page has no Node: PDF (and EPS, made from it) is printed here
+  const toPDF = (cb) => {
+    pdfPrinter.printToPDF(imgData, {
+      width: info.width,
+      height: info.height,
+      scale: info.scale,
+      bgColor: info.bgColor,
+      timeout: cst.pdfPageLoadImgTimeout
+    }).then(cb, (err) => {
+      errorCode = 525
+      result.error = JSON.stringify(err, ['message', 'arguments', 'type', 'name'])
+      return done()
+    })
+  }
+
   switch (format) {
     case 'json':
       body = imgData
@@ -94,24 +112,27 @@ function convert (info, opts, reply) {
       bodyLength = body.length
       return done()
     case 'pdf':
-      body = encoded
-        ? `data:${cst.contentFormat.pdf};base64,${imgData.toString('base64')}`
-        : Buffer.from(imgData, 'base64')
-      bodyLength = body.length
-      return done()
+      toPDF((pdf) => {
+        body = encoded
+          ? `data:${cst.contentFormat.pdf};base64,${pdf.toString('base64')}`
+          : Buffer.from(pdf, 'base64')
+        bodyLength = body.length
+        return done()
+      })
+      break
     case 'svg':
       // see http://stackoverflow.com/a/12205668/800548
       body = imgData
       bodyLength = encodeURI(imgData).split(/%..|./).length - 1
       return done()
     case 'eps':
-      pdf2eps(imgData, (eps) => {
+      toPDF((pdf) => pdf2eps(pdf, (eps) => {
         body = encoded
           ? `data:${cst.contentFormat.eps};base64,${eps.toString('base64')}`
           : Buffer.from(eps, 'base64')
         bodyLength = body.length
         return done()
-      })
+      }))
       break
     case 'emf':
       svg2emf(imgData, (emf) => {

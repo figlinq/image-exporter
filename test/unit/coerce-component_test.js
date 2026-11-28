@@ -84,23 +84,35 @@ tap.test('should return null if module is invalid', t => {
 
   content['missing name'] = `module.exports = {
     parse: () => {},
-    render: () => {},
+    page: { path: '/abs/page.js', render: 'R' },
     convert: () => {}
   }`
   content['missing parse'] = `module.exports = {
     name: 'n',
-    render: () => {},
+    page: { path: '/abs/page.js', render: 'R' },
     convert: () => {}
   }`
-  content['missing render'] = `module.exports = {
+  content['missing page'] = `module.exports = {
     name: 'n',
     parse: () => {},
+    convert: () => {}
+  }`
+  content['relative page path'] = `module.exports = {
+    name: 'n',
+    parse: () => {},
+    page: { path: 'page.js', render: 'R' },
+    convert: () => {}
+  }`
+  content['page without render global'] = `module.exports = {
+    name: 'n',
+    parse: () => {},
+    page: { path: '/abs/page.js' },
     convert: () => {}
   }`
   content['missing convert'] = `module.exports = {
     name: 'n',
     parse: () => {},
-    render: () => {}
+    page: { path: '/abs/page.js', render: 'R' }
   }`
 
   Object.keys(content).forEach(k => {
@@ -135,9 +147,8 @@ tap.test('should normalize *route*', t => {
 tap.test('should set *inject* in noop if not set', t => {
   const content = `module.exports = {
     name: 'n',
-    ping: () => {},
     parse: () => {},
-    render: () => {},
+    page: { path: '/abs/page.js', render: 'R' },
     convert: () => {}
   }`
 
@@ -183,7 +194,7 @@ tap.test('should log info on debug', t => {
   t.test('should log *invalid component module* when a required method is missing', t => {
     const content = `module.exports = {
       name: 'n',
-      render: () => {},
+      page: { path: '/abs/page.js', render: 'R' },
       convert: () => {}
     }`
 

@@ -2,9 +2,12 @@ const tap = require('tap')
 const sinon = require('sinon')
 const Pdftops = require('../../src/util/pdftops')
 
+const fs = require('fs')
+const vm = require('vm')
+
 const _module = require('../../src/component/plotly-graph')
-const remote = require('../../src/util/remote')
-const { paths, mocks, createMockWindow } = require('../common')
+const pdfPrinter = require('../../src/util/print-to-pdf')
+const { paths, mocks } = require('../common')
 
 tap.test('inject:', t => {
   const fn = _module.inject
@@ -326,6 +329,49 @@ tap.test('parse:', t => {
     })
   })
 
+  t.test('should refuse too large images (400)', t => {
+    const cases = [
+      { width: 65536, height: 100 },
+      { width: 100, height: 65536 },
+      { width: 700, height: 500, scale: 11 },
+      { width: 7000, height: 100, scale: 10 },
+      { width: 9000, height: 9000, scale: 2 },
+      { width: 9000, height: 9000, scale: 2, format: 'jpeg' },
+      { width: 9000, height: 9000, scale: 2, format: 'webp' },
+      { width: 7000, height: 100, scale: 10, format: 'svg' }
+    ]
+    cases.forEach((c) => {
+      t.test(JSON.stringify(c), t => {
+        fn(Object.assign({ figure: { data: [{ y: [1] }] } }, c), {}, {}, (errorCode, result) => {
+          t.equal(errorCode, 400)
+          t.match(result.msg, /at most|too large/)
+          t.end()
+        })
+      })
+    })
+    t.end()
+  })
+
+  t.test('should accept images up to the limits', t => {
+    const cases = [
+      { width: 40000, height: 100 },
+      { width: 700, height: 500, scale: 10 },
+      { width: 8000, height: 8000, scale: 2 },
+      { width: 2000, height: 1500, scale: 10, format: 'pdf' },
+      { width: 2000, height: 1500, scale: 10, format: 'svg' },
+      { width: 9000, height: 9000, scale: 2, format: 'eps' }
+    ]
+    cases.forEach((c) => {
+      t.test(JSON.stringify(c), t => {
+        fn(Object.assign({ figure: { data: [{ y: [1] }] } }, c), {}, {}, (errorCode) => {
+          t.equal(errorCode, null)
+          t.end()
+        })
+      })
+    })
+    t.end()
+  })
+
   t.test('should not access figures that a likely to make renderer hang under *safeMode*', t => {
     t.test('failing svg scatter case', t => {
       var x = new Array(1e6)
@@ -541,8 +587,13 @@ tap.test('parse:', t => {
 tap.test('convert:', t => {
   const fn = _module.convert
 
+  const stubPrinter = (t, pdf) => {
+    sinon.stub(pdfPrinter, 'printToPDF').resolves(pdf)
+    t.tearDown(() => pdfPrinter.printToPDF.restore())
+  }
+
   t.test('should convert image data to buffer', t => {
-    const formats = ['png', 'webp', 'jpeg', 'pdf']
+    const formats = ['png', 'webp', 'jpeg']
 
     formats.forEach(f => {
       t.test(`for format ${f}`, t => {
@@ -575,16 +626,44 @@ tap.test('convert:', t => {
     })
 
     t.test('for format pdf', t => {
-      fn({ imgData: 'asdfDFDASFsafadsf', format: 'pdf', encoded: true }, {}, (errorCode, result) => {
+      stubPrinter(t, Buffer.from('pdf data'))
+      fn({ imgData: 'data:image/svg+xml,x', format: 'pdf', encoded: true }, {}, (errorCode, result) => {
         t.equal(errorCode, null)
         t.match(result.head['Content-Type'], 'pdf')
-        t.type(result.body, 'data:application/pdf;base64,asdfDFDASFsafadsf')
+        t.equal(result.body, 'data:application/pdf;base64,' + Buffer.from('pdf data').toString('base64'))
         t.type(result.bodyLength, 'number')
         t.end()
       })
     })
 
     t.end()
+  })
+
+  t.test('should print pdf in the main process', t => {
+    stubPrinter(t, Buffer.from('pdf data'))
+    const info = { imgData: 'data:image/svg+xml,x', format: 'pdf', width: 700, height: 500, scale: 2, bgColor: '#fff' }
+    fn(info, {}, (errorCode, result) => {
+      t.equal(errorCode, null)
+      t.equal(result.head['Content-Type'], 'application/pdf')
+      t.same(result.body, Buffer.from('pdf data'))
+      const args = pdfPrinter.printToPDF.args[0]
+      t.equal(args[0], 'data:image/svg+xml,x')
+      t.equal(args[1].width, 700)
+      t.equal(args[1].height, 500)
+      t.equal(args[1].scale, 2)
+      t.equal(args[1].bgColor, '#fff')
+      t.end()
+    })
+  })
+
+  t.test('should pass printing errors (525)', t => {
+    sinon.stub(pdfPrinter, 'printToPDF').rejects(new Error('oops'))
+    t.tearDown(() => pdfPrinter.printToPDF.restore())
+    fn({ imgData: 'data:image/svg+xml,x', format: 'pdf' }, {}, (errorCode, result) => {
+      t.equal(errorCode, 525)
+      t.match(result.error, /oops/)
+      t.end()
+    })
   })
 
   t.test('should pass svg image data', t => {
@@ -598,7 +677,8 @@ tap.test('convert:', t => {
   })
 
   t.test('should convert pdf data to eps', t => {
-    const info = { imgData: mocks.pdf, format: 'eps' }
+    stubPrinter(t, mocks.pdf)
+    const info = { imgData: 'data:image/svg+xml,x', format: 'eps' }
 
     t.test('(encoded false)', t => {
       fn(info, {}, (errorCode, result) => {
@@ -622,7 +702,8 @@ tap.test('convert:', t => {
   })
 
   t.test('should convert pdf data to eps (while passing instance of Pdftops)', t => {
-    const info = { imgData: mocks.pdf, format: 'eps' }
+    stubPrinter(t, mocks.pdf)
+    const info = { imgData: 'data:image/svg+xml,x', format: 'eps' }
     const opts = { pdftops: new Pdftops() }
 
     fn(info, opts, (errorCode, result) => {
@@ -634,7 +715,8 @@ tap.test('convert:', t => {
   })
 
   t.test('should pass pdftops errors', t => {
-    const info = { imgData: mocks.pdf, format: 'eps' }
+    stubPrinter(t, mocks.pdf)
+    const info = { imgData: 'data:image/svg+xml,x', format: 'eps' }
     const opts = { pdftops: 'not gonna work' }
 
     fn(info, opts, (errorCode, result) => {
@@ -648,318 +730,134 @@ tap.test('convert:', t => {
   t.end()
 })
 
-tap.test('render:', t => {
-  const fn = (info, opts, cb) => {
+tap.test('page render:', t => {
+  // page.js runs in the component page (no Node): load it as a browser script
+  const loadPage = (Plotly) => {
+    const window = {}
+    const document = { createElement: sinon.stub().returns({}) }
+    const src = fs.readFileSync(_module.page.path, 'utf-8')
+    vm.runInNewContext(src, { window: window, document: document, Plotly: Plotly, Promise: Promise, JSON: JSON })
+    return { render: window[_module.page.render], document: document }
+  }
+
+  const mockPlotly = (version, imgData) => ({
+    version: version,
+    newPlot: sinon.stub().resolves({}),
+    toImage: sinon.stub().resolves(imgData || 'image data'),
+    purge: sinon.stub()
+  })
+
+  const fn = (Plotly, info, opts, cb) => {
     const baseInfo = {
       format: 'png',
-      figure: { data: [{ y: [1, 2, 1] }] }
+      width: 700,
+      height: 500,
+      scale: 1,
+      figure: { data: [{ y: [1, 2, 1] }], layout: {} }
     }
-    _module.render(Object.assign({}, baseInfo, info), opts, cb)
+    loadPage(Plotly).render(Object.assign({}, baseInfo, info), opts, cb)
   }
 
-  let Plotly
-  let document
-  let window
-
-  t.beforeEach((done) => {
-    global.Plotly = Plotly = {}
-    global.document = document = {}
-    global.window = window = {}
-    done()
-  })
-
-  t.afterEach((done) => {
-    delete global.Plotly
-    delete global.document
-    delete global.window
-    done()
-  })
-
-  const mock153 = () => {
-    Plotly.version = '1.53.0'
-    Plotly.toImage = sinon.stub().returns(
-      new Promise(resolve => resolve('image data'))
-    )
-  }
-
-  const mock130 = () => {
-    Plotly.version = '1.30.0'
-    Plotly.toImage = sinon.stub().returns(
-      new Promise(resolve => resolve('image data'))
-    )
-  }
-
-  const mock110 = () => {
-    Plotly.version = '1.11.0'
-    Plotly.toImage = sinon.stub().resolves(
-      new Promise(resolve => resolve('data:image/yo;base64,image data'))
-    )
-    Plotly.newPlot = sinon.stub().resolves(
-      new Promise(resolve => resolve({}))
-    )
-    Plotly.purge = sinon.stub()
-  }
-
-  const mockBrowser = () => {
-    document.createElement = sinon.stub()
-    window.decodeURIComponent = sinon.stub().returns('decoded image data')
-    window.encodeURIComponent = sinon.stub().returns('encoded image data')
-  }
-
-  const mockWindow = () => {
-    const win = createMockWindow()
-    sinon.stub(remote, 'createBrowserWindow').returns(win)
-    return {
-      win: win,
-      restore: () => remote.createBrowserWindow.restore()
-    }
-  }
-
-  t.test('v1.53.0 and up', t => {
-    t.test('format json', t => {
-      mock153()
-
-      fn({ format: 'json' }, {}, (errorCode, result) => {
-        t.equal(errorCode, null)
-        t.equal(result.imgData, 'image data')
-        t.end()
-      })
-    })
+  t.test('defines its render function on window', t => {
+    t.type(loadPage(mockPlotly('2.29.1')).render, 'function')
     t.end()
   })
 
-  t.test('v1.30.0 <= versions < 1.53.0', t => {
-    t.test('(format png)', t => {
-      mock130()
-
-      fn({}, {}, (errorCode, result) => {
-        t.equal(result.imgData, 'image data')
-        t.ok(Plotly.toImage.calledOnce)
-        t.end()
-      })
+  t.test('draws the figure and returns the image data (png)', t => {
+    const Plotly = mockPlotly('2.29.1')
+    fn(Plotly, {}, {}, (errorCode, result) => {
+      t.equal(errorCode, null)
+      t.equal(result.imgData, 'image data')
+      t.ok(Plotly.newPlot.calledOnce)
+      t.ok(Plotly.toImage.calledOnce)
+      t.ok(Plotly.purge.calledOnce)
+      const imgOpts = Plotly.toImage.args[0][1]
+      t.equal(imgOpts.format, 'png')
+      t.equal(imgOpts.imageDataOnly, true)
+      t.equal(imgOpts.width, 700)
+      t.equal(imgOpts.height, 500)
+      t.end()
     })
-
-    t.test('(format pdf)', t => {
-      mock130()
-      mockBrowser()
-      const { win, restore } = mockWindow()
-      win.webContents.executeJavaScript.returns(new Promise(resolve => resolve()))
-      win.webContents.printToPDF.returns(Promise.resolve('pdf data'))
-
-      fn({ format: 'pdf' }, {}, (errorCode, result) => {
-        t.equal(errorCode, null)
-        t.equal(result.imgData, 'pdf data')
-        t.equal(window.encodeURIComponent.callCount, 1, 'encodeURIComponent calls')
-        t.equal(win.webContents.executeJavaScript.callCount, 1, 'executeJavaScript calls')
-        t.equal(win.webContents.printToPDF.callCount, 1, 'printToPDF calls')
-        t.ok(win.close.calledOnce)
-
-        restore()
-        t.end()
-      })
-    })
-
-    t.test('format json', t => {
-      mock130()
-
-      fn({ format: 'json' }, {}, (errorCode, result) => {
-        t.equal(errorCode, 527)
-        t.end()
-      })
-    })
-
-    t.end()
   })
 
-  t.test('v1.11.0 <= versions < v1.30.0', t => {
-    t.test('(format png)', t => {
-      mock110()
-      mockBrowser()
-
-      fn({}, {}, (errorCode, result) => {
-        t.equal(result.imgData, 'image data')
-        t.ok(document.createElement.calledOnce)
-        t.ok(Plotly.newPlot.calledOnce)
-        t.ok(Plotly.toImage.calledOnce)
-        t.ok(Plotly.purge.calledOnce)
-        t.end()
-      })
+  t.test('passes only data and layout to plotly.js, with the exporter config', t => {
+    const Plotly = mockPlotly('2.29.1')
+    fn(Plotly, { figure: { data: [], layout: { a: 1 }, config: { b: 2 } } }, { mapboxAccessToken: 'tok' }, () => {
+      const args = Plotly.newPlot.args[0]
+      t.same(args[2], { a: 1 })
+      t.same(args[3], { mapboxAccessToken: 'tok', plotGlPixelRatio: 2.5 })
+      t.end()
     })
-
-    t.test('(format png encoded)', t => {
-      mock110()
-      mockBrowser()
-
-      fn({ encoded: true }, {}, (errorCode, result) => {
-        t.equal(result.imgData, 'data:image/yo;base64,image data')
-        t.ok(document.createElement.calledOnce)
-        t.ok(Plotly.newPlot.calledOnce)
-        t.ok(Plotly.toImage.calledOnce)
-        t.ok(Plotly.purge.calledOnce)
-        t.end()
-      })
-    })
-
-    t.test('(format svg)', t => {
-      mock110()
-      mockBrowser()
-
-      fn({ format: 'svg' }, {}, (errorCode, result) => {
-        t.equal(result.imgData, 'decoded image data')
-        t.ok(document.createElement.calledOnce)
-        t.ok(window.decodeURIComponent.calledOnce)
-        t.ok(Plotly.newPlot.calledOnce)
-        t.ok(Plotly.toImage.calledOnce)
-        t.ok(Plotly.purge.calledOnce)
-        t.end()
-      })
-    })
-
-    t.test('(format svg encoded)', t => {
-      mock110()
-      mockBrowser()
-
-      fn({ format: 'svg', encoded: true }, {}, (errorCode, result) => {
-        t.equal(result.imgData, 'data:image/yo;base64,image data')
-        t.ok(document.createElement.calledOnce)
-        t.ok(window.decodeURIComponent.notCalled)
-        t.ok(Plotly.newPlot.calledOnce)
-        t.ok(Plotly.toImage.calledOnce)
-        t.ok(Plotly.purge.calledOnce)
-        t.end()
-      })
-    })
-
-    t.test('(format pdf)', t => {
-      mock110()
-      mockBrowser()
-      const { win, restore } = mockWindow()
-      win.webContents.executeJavaScript.returns(new Promise(resolve => resolve()))
-      win.webContents.printToPDF.returns(Promise.resolve('pdf data'))
-
-      fn({ format: 'pdf' }, {}, (errorCode, result) => {
-        t.equal(errorCode, null)
-        t.equal(result.imgData, 'pdf data')
-        t.equal(document.createElement.callCount, 1, 'createElement calls')
-        t.equal(window.encodeURIComponent.callCount, 1, 'encodeURIComponent calls')
-        t.equal(win.webContents.executeJavaScript.callCount, 1, 'executeJavaScript calls')
-        t.equal(win.webContents.printToPDF.callCount, 1, 'printToPDF calls')
-        t.doesNotThrow(() => {
-          const gd = {
-            _fullLayout: { paper_bgcolor: 'some color' }
-          }
-          Plotly.toImage.args[0][1].setBackground(gd, 'some other color')
-        }, 'custom setBackground function')
-
-        restore()
-        t.end()
-      })
-    })
-
-    t.end()
   })
 
-  t.test('other versions should return error code', t => {
-    Plotly.version = '1.1.0'
+  t.test('mapboxAccessToken defaults to null', t => {
+    const Plotly = mockPlotly('2.29.1')
+    fn(Plotly, {}, { mapboxAccessToken: '' }, () => {
+      t.equal(Plotly.newPlot.args[0][3].mapboxAccessToken, null)
+      t.end()
+    })
+  })
 
-    fn({}, {}, (errorCode) => {
+  t.test('json format uses full-json', t => {
+    const Plotly = mockPlotly('2.29.1')
+    fn(Plotly, { format: 'json' }, {}, (errorCode) => {
+      t.equal(errorCode, null)
+      t.equal(Plotly.toImage.args[0][1].format, 'full-json')
+      t.end()
+    })
+  })
+
+  t.test('json format needs plotly.js 1.53.0', t => {
+    fn(mockPlotly('1.52.0'), { format: 'json' }, {}, (errorCode) => {
+      t.equal(errorCode, 527)
+      t.end()
+    })
+  })
+
+  t.test('plotly.js below 1.30.0 is refused', t => {
+    fn(mockPlotly('1.11.0'), {}, {}, (errorCode) => {
       t.equal(errorCode, 526)
       t.end()
     })
   })
 
-  t.test('should return error code on plotly.js errors', t => {
-    Plotly.version = '1.30.0'
-    Plotly.toImage = sinon.stub().returns(new Promise((resolve, reject) => {
-      reject(new Error('oops'))
-    }))
-
-    fn({}, {}, (errorCode) => {
-      t.equal(errorCode, 525)
-      t.end()
-    })
-  })
-
-  t.test('should return error code on executeJavaScript errors', t => {
-    mock130()
-    mockBrowser()
-    const { win, restore } = mockWindow()
-    win.webContents.executeJavaScript.returns(new Promise((resolve, reject) => {
-      reject(new Error('oh no!'))
-    }))
-
-    fn({ format: 'pdf' }, {}, (errorCode, result) => {
-      t.equal(errorCode, 525)
-      t.match(result.error, /oh no/, 'error')
-      t.ok(win.close.calledOnce)
-
-      restore()
-      t.end()
-    })
-  })
-
-  t.test('should return error code on printToPDF errors', t => {
-    mock130()
-    mockBrowser()
-    const { win, restore } = mockWindow()
-    win.webContents.executeJavaScript.returns(new Promise(resolve => resolve()))
-    win.webContents.printToPDF.returns(Promise.reject(new Error('oops')))
-
-    fn({ format: 'pdf' }, {}, (errorCode, result) => {
-      t.equal(errorCode, 525)
-      t.match(result.error, /oops/, 'error')
-      t.ok(win.close.calledOnce)
-
-      restore()
-      t.end()
-    })
-  })
-
-  t.test('should generate svg for format pdf and eps', t => {
-    const formats = ['pdf', 'eps']
-
-    formats.forEach(f => {
-      t.test(`(format ${f})`, t => {
-        mock130()
-        fn({ format: f }, {}, () => {
-          t.ok(Plotly.toImage.calledOnce)
-          t.equal(Plotly.toImage.args[0][1].format, 'svg')
-          t.end()
-        })
-      })
-    })
-
-    t.end()
-  })
-
-  t.test('should set setBackground to opaque for jpeg format', t => {
-    mock130()
-
-    fn({ format: 'jpeg' }, {}, () => {
-      t.ok(Plotly.toImage.calledOnce)
+  t.test('jpeg and emf get an opaque background', t => {
+    const Plotly = mockPlotly('2.29.1')
+    fn(Plotly, { format: 'jpeg' }, {}, () => {
       t.equal(Plotly.toImage.args[0][1].setBackground, 'opaque')
       t.end()
     })
   })
 
-  t.test('should pass mapboxAccessToken as config option (string case)', t => {
-    mock130()
-
-    const token = '312dsadsa1321'
-
-    fn({}, { mapboxAccessToken: token }, () => {
-      t.ok(Plotly.toImage.calledOnce)
-      t.equal(Plotly.toImage.args[0][0].config.mapboxAccessToken, token)
-      t.end()
+  t.test('pdf and eps return the SVG data URL and the paper colour', t => {
+    ['pdf', 'eps'].forEach(f => {
+      t.test(`(format ${f})`, t => {
+        const Plotly = mockPlotly('2.29.1', 'data:image/svg+xml,%3Csvg%3E')
+        Plotly.toImage.callsFake((gd, imgOpts) => {
+          const gdMock = { _fullLayout: { paper_bgcolor: '#abc' } }
+          imgOpts.setBackground(gdMock, '#abc')
+          t.equal(gdMock._fullLayout.paper_bgcolor, 'rgba(0,0,0,0)')
+          return Promise.resolve('data:image/svg+xml,%3Csvg%3E')
+        })
+        fn(Plotly, { format: f }, {}, (errorCode, result) => {
+          t.equal(errorCode, null)
+          t.equal(Plotly.toImage.args[0][1].format, 'svg')
+          t.equal(Plotly.toImage.args[0][1].imageDataOnly, false)
+          t.equal(result.imgData, 'data:image/svg+xml,%3Csvg%3E')
+          t.equal(result.bgColor, '#abc')
+          t.end()
+        })
+      })
     })
+    t.end()
   })
 
-  t.test('should pass mapboxAccessToken as config option (empty case)', t => {
-    mock130()
-
-    fn({}, { mapboxAccessToken: '' }, () => {
-      t.ok(Plotly.toImage.calledOnce)
-      t.equal(Plotly.toImage.args[0][0].config.mapboxAccessToken, null)
+  t.test('plotly.js errors give 525', t => {
+    const Plotly = mockPlotly('2.29.1')
+    Plotly.toImage = sinon.stub().rejects(new Error('oops'))
+    fn(Plotly, {}, {}, (errorCode, result) => {
+      t.equal(errorCode, 525)
+      t.match(result.error, /oops/)
       t.end()
     })
   })

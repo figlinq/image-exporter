@@ -3,6 +3,7 @@ const isPlainObj = require('is-plain-obj')
 const coerceComponent = require('../../util/coerce-component')
 const isPositiveNumeric = require('../../util/is-positive-numeric')
 const isNonEmptyString = require('../../util/is-non-empty-string')
+const secureWebPreferences = require('../../util/secure-web-preferences')
 const cst = require('./constants')
 
 /** Coerce runner options
@@ -17,11 +18,8 @@ function coerceOpts (_opts = {}) {
   opts.debug = !!_opts.debug
   opts._browserWindowOpts = {
     show: !!opts.debug,
-    // Starting with Electron 5 we need the following
-    // see: https://stackoverflow.com/questions/44391448/electron-require-is-not-defined
-    webPreferences: {
-      nodeIntegration: true
-    }
+    // no Node in the page; the preload bridge talks to the main process
+    webPreferences: secureWebPreferences({ preload: true, debug: opts.debug })
   }
 
   opts.parallelLimit = isPositiveNumeric(_opts.parallelLimit)

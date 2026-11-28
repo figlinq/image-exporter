@@ -19,9 +19,8 @@ const run = require('./run')
  * @return {object} app
  */
 function createApp (_opts) {
-  initApp(app, ipcMain)
-
   const opts = coerceOpts(_opts)
+  initApp(app, ipcMain, { debug: opts.debug })
   let win = null
   let index = null
 

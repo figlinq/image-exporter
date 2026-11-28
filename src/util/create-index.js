@@ -4,13 +4,18 @@ const uuid = require('uuid/v4')
 const isNonEmptyString = require('./is-non-empty-string')
 const os = require('os')
 
-const COMPONENT_GLOBAL = 'PlotlyExporterComponent'
+const lockdown = require('./lockdown')
+
 const PATH_TO_BUILD = path.join(os.tmpdir(), 'orca-build')
 try {
-  fs.mkdirSync(PATH_TO_BUILD, 0o777)
+  fs.mkdirSync(PATH_TO_BUILD, 0o700)
 } catch (e) {}
-const PATH_TO_INIT_RENDERERS = path.join(__dirname, 'init-renderers.js')
-const PATH_TO_INIT_PINGS = path.join(__dirname, 'init-pings.js')
+
+// file:// URL of an absolute path (url.pathToFileURL needs Node 10.12; the
+// unit tests run on the image's Node 8)
+function fileUrl (p) {
+  return 'file://' + path.resolve(p).split(path.sep).map(encodeURIComponent).join('/')
+}
 
 /** Create HTML index file
  *
@@ -44,9 +49,12 @@ function createIndex (comp, opts, cb) {
     }
   }
 
-  const req = (p) => {
-    return `require(${JSON.stringify(p)})`
-  }
+  // The page has no Node (src/util/secure-web-preferences.js): it loads the
+  // component's page script and registers it with the preload bridge
+  // (src/util/preload.js).
+  const page = comp._module.page
+  lockdown.allowFile(page.path)
+  lockdown.allowPage(pathToIndex)
 
   const html = `<!DOCTYPE html>
   <html>
@@ -56,10 +64,18 @@ function createIndex (comp, opts, cb) {
       ${inject()}
     </head>
     <body>
+      <script src="${fileUrl(page.path)}"></script>
       <script>
-        ${COMPONENT_GLOBAL} = ${req(comp.path)}
-        ${req(PATH_TO_INIT_RENDERERS)}([${COMPONENT_GLOBAL}])
-        ${req(PATH_TO_INIT_PINGS)}([${COMPONENT_GLOBAL}])
+        (function () {
+          var bridge = window.orcaBridge
+          window.onerror = function (err) { bridge.error(err) }
+          var render = window[${JSON.stringify(page.render)}]
+          bridge.register(${JSON.stringify(comp.name)}, function (info, opts, sendToMain) {
+            render(info, opts, sendToMain)
+          }, function (sendToMain) {
+            sendToMain()
+          })
+        })()
       </script>
     </body>
   </html>`

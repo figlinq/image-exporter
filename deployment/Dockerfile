@@ -111,7 +111,12 @@ COPY deployment/preferences.xml /root/.config/inkscape/
 ####################
 # Download geo-assets (same version as plotly.js extras/)
 
-RUN wget https://raw.githubusercontent.com/plotly/plotly.js/master/dist/plotly-geo-assets.js -O /plotly-geo-assets.js
+# The release of the plotly.js in custom/plotlyjs-bundle.js (2.29.1), pinned by
+# hash. Until v5 this came from master (v4.3.0 in v5), whose file defines
+# `moduleName` instead of `PlotlyGeoAssets`, so plotly.js fetched the maps from
+# cdn.plot.ly and geo exports failed without internet access.
+RUN wget https://raw.githubusercontent.com/plotly/plotly.js/v2.29.1/dist/plotly-geo-assets.js -O /plotly-geo-assets.js && \
+    echo "33f183021274a65e3f268610648a4c79117b4c2268e59788a0804686d33955cd  /plotly-geo-assets.js" | sha256sum -c -
 
 ####################
 # Configure ImageMagick policy
@@ -134,12 +139,32 @@ COPY src /var/www/image-exporter/src
 COPY custom/plotlyjs-bundle.js /var/www/image-exporter/build/plotly-bundle.js
 
 ####################
+# Run as the unprivileged `node` user (uid 1000), with a read-only root file
+# system if the container is started so: everything written at run time goes
+# to $ORCA_RUNTIME_DIR under /tmp (index pages, conversion files, X server,
+# Electron profile, font cache, Inkscape preferences, monit state). /tmp and
+# /dev/shm may be tmpfs, also with noexec.
+
+# Inkscape reads its EMF export preferences from $HOME/.config/inkscape;
+# the entrypoint copies them there.
+COPY deployment/preferences.xml /etc/orca/inkscape-preferences.xml
+
 # Add entrypoint script
 COPY deployment/entrypoint.sh /
 # Add server script
 COPY deployment/run_server /
-# Symlink to entrypoint
-RUN ln -s /entrypoint.sh /usr/bin/orca
+# Starts Xvfb and the server; also the monit start program
+COPY deployment/xvfb_wrapper /usr/local/bin/xvfb_wrapper
+# Symlink to entrypoint; monit needs its control file owned by its user;
+# the font directories are mount points (run_server, PLOTLY_CUSTOM_FONTS_ENABLED)
+RUN ln -s /entrypoint.sh /usr/bin/orca && \
+    chmod 755 /entrypoint.sh /run_server /usr/local/bin/xvfb_wrapper && \
+    chown node:node /etc/monitrc && chmod 600 /etc/monitrc && \
+    mkdir -p /usr/share/fonts/user /usr/share/fonts/customer
+
+ENV ORCA_RUNTIME_DIR=/tmp/orca \
+    HOME=/tmp/orca/home
+USER node
 
 EXPOSE 9091
 ENTRYPOINT ["/entrypoint.sh"]

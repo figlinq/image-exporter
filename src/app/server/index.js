@@ -21,9 +21,8 @@ const createServer = require('./create-server')
  * @return {object} app
  */
 function createApp (_opts) {
-  initApp(app, ipcMain)
-
   const opts = coerceOpts(_opts)
+  initApp(app, ipcMain, { debug: opts.debug })
   const components = opts.component
   const server = createServer(app, BrowserWindow, ipcMain, opts)
 
@@ -41,6 +40,17 @@ function createApp (_opts) {
 
       win.on('closed', () => {
         win = null
+      })
+
+      // a page whose renderer died answers no request again: exit, so that
+      // the container (or monit) starts a fresh server at once
+      win.webContents.on('crashed', (event, killed) => {
+        app.emit('renderer-error', {
+          code: 501,
+          msg: 'renderer process gone, exiting',
+          error: `${comp.name}${killed ? ' (killed)' : ''}`
+        })
+        app.exit(1)
       })
 
       createIndex(comp, opts, (index) => {

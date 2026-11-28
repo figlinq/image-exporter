@@ -1,5 +1,6 @@
 const coerceComponent = require('../../util/coerce-component')
 const isPositiveNumeric = require('../../util/is-positive-numeric')
+const secureWebPreferences = require('../../util/secure-web-preferences')
 const cst = require('./constants')
 
 /** Coerce server options
@@ -26,11 +27,8 @@ function coerceOpts (_opts = {}) {
   opts.cors = !!_opts.cors
   opts._browserWindowOpts = {
     show: !!opts.debug,
-    // Starting with Electron 5 we need the following
-    // see: https://stackoverflow.com/questions/44391448/electron-require-is-not-defined
-    webPreferences: {
-      nodeIntegration: true
-    }
+    // no Node in the page; the preload bridge talks to the main process
+    webPreferences: secureWebPreferences({ preload: true, debug: opts.debug })
   }
 
   const _components = Array.isArray(_opts.component) ? _opts.component : [_opts.component]
@@ -59,6 +57,15 @@ function coerceOpts (_opts = {}) {
   opts.requestTimeout = isPositiveNumeric(_opts.requestTimeout)
     ? Number(_opts.requestTimeout) * 1000
     : cst.dflt.requestTimeout * 1000
+
+  // the renderer must answer within this time, or the request fails with 524
+  opts.renderTimeout = isPositiveNumeric(_opts.renderTimeout)
+    ? Number(_opts.renderTimeout) * 1000
+    : Math.min(cst.dflt.renderTimeout * 1000, opts.requestTimeout)
+
+  opts.maxBodySize = isPositiveNumeric(_opts.maxBodySize)
+    ? Number(_opts.maxBodySize)
+    : cst.dflt.maxBodySize
 
   return opts
 }
