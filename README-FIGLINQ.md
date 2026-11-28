@@ -1,6 +1,7 @@
 # Figlinq image exporter
 
-Image tag: `figlinq/image-exporter:v5` (Streambed 9.1.0). Previous: `v4` (2025-11-21).
+Image tag: `figlinq/image-exporter:v6` (2026-11-28): v5 plus the security hardening below.
+Previous: `v5` (Streambed 9.1.0, 2026-11-17), `v4` (2025-11-21).
 
 ## What v5 contains
 
@@ -16,7 +17,7 @@ Image tag: `figlinq/image-exporter:v5` (Streambed 9.1.0). Previous: `v4` (2025-1
   the editor (streambed#923). Liberation and DejaVu stay installed as fallbacks; Streambed's
   `PLOTLY_IMAGESERVER_FONT_FAMILIES` must list the families installed here.
 
-## Security hardening (after v5; to be published as `v6`)
+## Security hardening (published as `v6`, 2026-11-28)
 
 Security review D (2026-11-28, findings D2 and D7; issue #3). Plot rendering is unchanged.
 
@@ -134,6 +135,11 @@ docker inspect --format '{{index .RepoDigests 0}}' figlinq/image-exporter:v5
   built from `main` at `2d3c49dd5`, published 2026-11-17 by the owner. linux/amd64 manifest:
   `sha256:41285866486cd32c408140ae529c117f22d37f2aa3b519dd4ea55c63ed2e215d`. Streambed pins the
   index digest: `figlinq/image-exporter:v5@sha256:1f29b448846bd8f92d21666dca62fcf141c38076062699d8a247f48a48e2441f`.
+- `v6`: `sha256:71c26856843865d017af2e4fc69158c0a2eab9b59907b4091fb334d5098ebbbd` (index),
+  built from `main` at `0bf6a4c`, published 2026-11-28 by the dev lead on the owner's go.
+  linux/amd64 manifest:
+  `sha256:c7a7a3e0d4eca8ed418e388cd536ca4c15f35dafc202c6c1fc96e18869484703`. Streambed pins the
+  index digest: `figlinq/image-exporter:v6@sha256:71c26856843865d017af2e4fc69158c0a2eab9b59907b4091fb334d5098ebbbd`.
 
 ## Development notes
 
