@@ -9,11 +9,19 @@ mkdir -p "$RUNTIME" "$HOME/.config/inkscape"
 chmod 700 "$RUNTIME"
 cp /etc/orca/inkscape-preferences.xml "$HOME/.config/inkscape/preferences.xml"
 
-# Font caches of mounted fonts go to $HOME/.cache/fontconfig
-fc-cache -v /usr/share/fonts/user
+# Font caches of mounted fonts go to $HOME/.cache/fontconfig. A mounted folder
+# this user cannot read (e.g. root-owned 0700; on rootless Podman host files
+# appear as root) must not stop the server: warn and go on without it.
+cache_fonts () {
+  if ! fc-cache -v "$1"; then
+    echo "WARNING: fc-cache failed for $1 (not readable by uid $(id -u)?); its fonts are not used" >&2
+  fi
+}
+
+cache_fonts /usr/share/fonts/user
 
 if [[ $PLOTLY_CUSTOM_FONTS_ENABLED = true ]]; then
-  fc-cache -v /usr/share/fonts/customer
+  cache_fonts /usr/share/fonts/customer
 fi
 
 if [[ $PLOTLY_IMAGESERVER_IGNORE_CERT_ERRORS = true ]]; then
@@ -40,5 +48,11 @@ printf '%q ' "${args[@]}" > "$RUNTIME/serve-args"
 if [[ "$PLOTLY_IMAGESERVER_ENABLE_MONIT" = "true" ]]; then
   /opt/monit/bin/monit -c /etc/monitrc
 else
-  sleep infinity
+  # When the server exits (e.g. a renderer crashed), end the container so that
+  # its restart policy starts a fresh one at once.
+  set +x
+  pid=$(cat "$RUNTIME/xvfb.pid")
+  while kill -0 "$pid" 2>/dev/null; do sleep 2; done
+  echo "image server exited: stopping the container" >&2
+  exit 1
 fi

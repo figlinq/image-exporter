@@ -335,7 +335,10 @@ tap.test('parse:', t => {
       { width: 100, height: 65536 },
       { width: 700, height: 500, scale: 11 },
       { width: 7000, height: 100, scale: 10 },
-      { width: 9000, height: 9000, scale: 2 }
+      { width: 9000, height: 9000, scale: 2 },
+      { width: 9000, height: 9000, scale: 2, format: 'jpeg' },
+      { width: 9000, height: 9000, scale: 2, format: 'webp' },
+      { width: 7000, height: 100, scale: 10, format: 'svg' }
     ]
     cases.forEach((c) => {
       t.test(JSON.stringify(c), t => {
@@ -353,7 +356,10 @@ tap.test('parse:', t => {
     const cases = [
       { width: 40000, height: 100 },
       { width: 700, height: 500, scale: 10 },
-      { width: 8000, height: 8000, scale: 2 }
+      { width: 8000, height: 8000, scale: 2 },
+      { width: 2000, height: 1500, scale: 10, format: 'pdf' },
+      { width: 2000, height: 1500, scale: 10, format: 'svg' },
+      { width: 9000, height: 9000, scale: 2, format: 'eps' }
     ]
     cases.forEach((c) => {
       t.test(JSON.stringify(c), t => {

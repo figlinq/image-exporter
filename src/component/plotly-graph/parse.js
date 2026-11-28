@@ -107,17 +107,9 @@ function parse (body, req, _opts, sendToRenderer) {
   result.width = parseDim(result, opts, 'width')
   result.height = parseDim(result, opts, 'height')
 
-  const limits = cst.limits
-  if (result.width > limits.width || result.height > limits.height) {
-    return errorOut(400, `width and height must be at most ${limits.width}`)
-  }
-  if (result.scale > limits.scale) {
-    return errorOut(400, `scale must be at most ${limits.scale}`)
-  }
-  const wPx = result.width * result.scale
-  const hPx = result.height * result.scale
-  if (wPx > limits.side || hPx > limits.side || wPx * hPx > limits.area) {
-    return errorOut(400, 'image too large')
+  const tooLarge = checkLimits(result)
+  if (tooLarge) {
+    return errorOut(400, tooLarge)
   }
 
   if (_opts.safeMode && willFigureHang(result)) {
@@ -125,6 +117,31 @@ function parse (body, req, _opts, sendToRenderer) {
   }
 
   sendToRenderer(null, result)
+}
+
+/** Why the requested image is too large, or '' (cst.limits).
+ *  The area limit is Chromium's canvas limit: raster formats only.
+ *
+ * @param {object} result : parsed width, height, scale, format
+ * @return {string}
+ */
+function checkLimits (result) {
+  const limits = cst.limits
+  if (result.width > limits.width || result.height > limits.height) {
+    return `width and height must be at most ${limits.width}`
+  }
+  if (result.scale > limits.scale) {
+    return `scale must be at most ${limits.scale}`
+  }
+  const wPx = result.width * result.scale
+  const hPx = result.height * result.scale
+  if (wPx > limits.side || hPx > limits.side) {
+    return 'image too large'
+  }
+  if (cst.rasterFormats.indexOf(result.format) !== -1 && wPx * hPx > limits.area) {
+    return 'image too large'
+  }
+  return ''
 }
 
 function parseDim (result, opts, dim) {
@@ -252,3 +269,4 @@ function maxPtsPerTrace (trace) {
 }
 
 module.exports = parse
+module.exports.checkLimits = checkLimits

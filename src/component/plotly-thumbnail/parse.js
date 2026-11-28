@@ -18,6 +18,11 @@ function parse (body, req, opts, sendToRenderer) {
   plotlyGraphParse(body, req, opts, (errorCode, result) => {
     if (errorCode) return sendToRenderer(errorCode, result)
     result.format = 'png'
+    const tooLarge = plotlyGraphParse.checkLimits(result)
+    if (tooLarge) {
+      result.msg = `invalid or malformed request syntax (${tooLarge})`
+      return sendToRenderer(400, result)
+    }
     overrideFigure(result.figure)
     sendToRenderer(errorCode, result)
   })

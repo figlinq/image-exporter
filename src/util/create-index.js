@@ -54,7 +54,7 @@ function createIndex (comp, opts, cb) {
   // (src/util/preload.js).
   const page = comp._module.page
   lockdown.allowFile(page.path)
-  lockdown.allowFile(pathToIndex)
+  lockdown.allowPage(pathToIndex)
 
   const html = `<!DOCTYPE html>
   <html>

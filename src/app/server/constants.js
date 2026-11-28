@@ -17,8 +17,10 @@ module.exports = {
     requestTimeout: 50,
     // seconds; Streambed waits 40 s per attempt (images.utils.MAX_WAIT_TIME)
     renderTimeout: 45,
-    // bytes (was 1e9); Streambed accepts request bodies up to 100 MiB
-    // (DATA_UPLOAD_MAX_MEMORY_SIZE)
-    maxBodySize: 100 * 1024 * 1024
+    // bytes (was 1e9). Streambed builds the request itself (the stored or
+    // dereferenced figure); on_prem it limits neither uploads
+    // (DATA_UPLOAD_MAX_MEMORY_SIZE = None) nor nginx bodies
+    // (client_max_body_size 0), so this is generous
+    maxBodySize: 256 * 1024 * 1024
   }
 }

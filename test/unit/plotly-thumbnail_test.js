@@ -151,5 +151,13 @@ tap.test('parse:', t => {
     })
   })
 
+  t.test('should apply the raster area limit (thumbnails are png)', t => {
+    fn({ format: 'svg', width: 9000, height: 9000, scale: 2, figure: { data: [{ y: [1] }] } }, {}, {}, (errorCode, result) => {
+      t.equal(errorCode, 400)
+      t.match(result.msg, /too large/)
+      t.end()
+    })
+  })
+
   t.end()
 })

@@ -32,13 +32,21 @@ Security review D (2026-11-28, findings D2 and D7; issue #3). Plot rendering is 
 - **Lockdown** (`src/util/lockdown.js`): pages may load only `data:` and `blob:` URLs, the
   generated index pages, the page scripts and the assets given on the command line (plotly.js
   bundle, MathJax directory, topojson file). Everything else (other files, any network address)
-  is refused and logged as `blocked request`. Navigation, new windows, webviews, the remote
-  module and permission requests are refused. A layout image with an `http(s)://` or `file://`
-  source is therefore left out of the export; `data:` image sources still work.
+  is refused and logged as `blocked request`. A main frame may load only the generated index
+  pages (and the PDF helper its `data:text/html` page); frames inside a page are refused, so a
+  script-started navigation cannot open another file. New windows, webviews, the remote module
+  and permission requests are refused. A layout image with an `http(s)://` or `file://` source
+  is left out of the export (v5 did draw local image files, e.g. `file:///…/x.png`, into
+  exports); `data:` image sources still work.
 - **Limits** (400 above them): width and height at most 65535, scale at most 10, output at most
-  65535 px on a side and 16384^2 px in area (larger exports failed or came back broken before).
-  Request body at most 100 MiB (413; `--max-body-size`, `ORCA_MAX_BODY_SIZE`; was 1 GB). The
+  65535 px on a side; PNG, JPEG and WebP at most 16384^2 px in area (Chromium's canvas limit;
+  larger exports failed or came back broken before). SVG, PDF, EPS and EMF have no area limit.
+  Request body at most 256 MiB (413; `--max-body-size`, `ORCA_MAX_BODY_SIZE`; was 1 GB). The
   renderer must answer within 45 s (524; `--render-timeout`, `ORCA_RENDER_TIMEOUT`).
+- **Crashes.** When a page's renderer process dies, the server exits; the entrypoint then ends
+  the container, so its restart policy starts a fresh one at once (with monit, monit restarts it).
+- **Mounted fonts.** A font folder the `node` user cannot read is skipped with a warning
+  (`fc-cache failed for …`); the server still starts.
 - **Unprivileged user.** The image runs as `node` (uid 1000). Everything written at run time
   goes to `$ORCA_RUNTIME_DIR` (`/tmp/orca`): index pages, conversion files, X server, Electron
   profile, font cache, Inkscape preferences, monit state. The root file system can be read-only;

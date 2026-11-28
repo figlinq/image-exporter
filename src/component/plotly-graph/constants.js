@@ -21,7 +21,7 @@ module.exports = {
 
   // upper bounds of a request (400 above them). Larger exports failed or came
   // back broken before these limits: Chromium draws a canvas of at most
-  // 268435456 px (16384^2) in area.
+  // 268435456 px (16384^2) in area, which bounds the raster formats.
   limits: {
     // layout px, and output px on a side (width * scale, height * scale)
     width: 65535,
@@ -29,9 +29,12 @@ module.exports = {
     side: 65535,
     // Streambed allows scale up to 10 (images.serializers.ImageRequestSlz)
     scale: 10,
-    // output px (width * scale * height * scale)
+    // output px (width * scale * height * scale), raster formats only
     area: 16384 * 16384
   },
+
+  // drawn on a canvas (the area limit applies)
+  rasterFormats: ['png', 'jpeg', 'webp'],
 
   dflt: {
     format: 'png',

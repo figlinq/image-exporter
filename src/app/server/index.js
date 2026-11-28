@@ -42,6 +42,17 @@ function createApp (_opts) {
         win = null
       })
 
+      // a page whose renderer died answers no request again: exit, so that
+      // the container (or monit) starts a fresh server at once
+      win.webContents.on('crashed', (event, killed) => {
+        app.emit('renderer-error', {
+          code: 501,
+          msg: 'renderer process gone, exiting',
+          error: `${comp.name}${killed ? ' (killed)' : ''}`
+        })
+        app.exit(1)
+      })
+
       createIndex(comp, opts, (index) => {
         comp._index = index
         win.loadURL(`file://${index.path}`)

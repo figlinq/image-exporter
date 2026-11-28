@@ -48,6 +48,26 @@ tap.test('isRequestAllowed:', t => {
     t.end()
   })
 
+  t.test('main frames load only the index pages and the PDF helper page', t => {
+    lockdown.allowPage('/tmp/orca-build/index-test.html')
+    t.ok(allow('file:///tmp/orca-build/index-test.html', {}, 'mainFrame'))
+    t.ok(allow('data:text/html,%3Cbody%3E', {}, 'mainFrame'))
+    t.notOk(allow('file:///var/www/image-exporter/build/plotly-bundle.js', {}, 'mainFrame'), 'an allowed asset is no page')
+    t.notOk(allow('file:///mathjax/MathJax.js', {}, 'mainFrame'))
+    t.notOk(allow('file:///etc/passwd', {}, 'mainFrame'))
+    t.notOk(allow('data:image/svg+xml,%3Csvg%3E', {}, 'mainFrame'))
+    t.notOk(allow('blob:file:///2c9e4f1e-6b1d-4c56-9d1f-31b0f3f0a0a0', {}, 'mainFrame'))
+    t.ok(allow('file:///tmp/orca-build/index-test.html', {}, 'script'), 'still a file for subresources')
+    t.end()
+  })
+
+  t.test('refuses frames inside pages', t => {
+    t.notOk(allow('file:///tmp/orca-build/index-test.html', {}, 'subFrame'))
+    t.notOk(allow('data:text/html,x', {}, 'subFrame'))
+    t.notOk(allow('about:blank', {}, 'subFrame'))
+    t.end()
+  })
+
   t.test('allows devtools only in debug mode', t => {
     t.notOk(allow('devtools://devtools/bundled/inspector.html'))
     t.ok(allow('devtools://devtools/bundled/inspector.html', { debug: true }))
@@ -68,8 +88,9 @@ tap.test('install:', t => {
   lockdown.install(new EventEmitter(), session, { onBlocked: (u) => blocked.push(u) })
 
   filter({ url: 'file:///etc/passwd' }, (res) => t.same(res, { cancel: true }))
+  filter({ url: 'data:text/html,x', resourceType: 'subFrame' }, (res) => t.same(res, { cancel: true }))
   filter({ url: 'data:image/png;base64,AA' }, (res) => t.same(res, { cancel: false }))
-  t.same(blocked, ['file:///etc/passwd'])
+  t.same(blocked, ['file:///etc/passwd', 'data:text/html,x'])
   permission(null, 'media', (ok) => t.equal(ok, false))
   t.equal(check(), false)
   t.end()
